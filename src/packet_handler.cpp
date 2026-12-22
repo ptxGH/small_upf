@@ -150,12 +150,7 @@ Result PacketHandler::handleDlPacket(Packet packet) {
 Result PacketHandler::process(Seid seid, Session& session, const Pdr& pdr, Packet& packet) {
     const auto& params = session.params;
     const auto* urr = findRule(params.urrs, pdr.urrId);
-    uint32_t farId = pdr.farId;
-    if (urr && urr->volumeQuota && session.counters[urr->id] >= urr->volumeQuota) {
-        farId = urr->quotaFarId;
-    }
-
-    const auto* far = findRule(params.fars, farId);
+    const auto* far = findRule(params.fars, pdr.farId);
     if (!far || far->action == Action::Drop) {
         return drop;
     }
@@ -166,7 +161,7 @@ Result PacketHandler::process(Seid seid, Session& session, const Pdr& pdr, Packe
             return drop;
         }
         buffer.push_back(std::move(packet));
-        if (far->notify) {
+        if (pdr.source == Interface::Core && far->notify) {
             smf.onDlDataReport(seid, pdr.id);
         }
         return {Destination::Buffer, {}};
@@ -183,6 +178,13 @@ Result PacketHandler::process(Seid seid, Session& session, const Pdr& pdr, Packe
     if (urr) {
         auto& count = session.counters[urr->id];
         ++count;
+        if (urr->volumeQuota != 0 && count == urr->volumeQuota) {
+            for (auto& rule : session.params.pdrs) {
+                if (rule.urrId == urr->id) {
+                    rule.farId = urr->quotaFarId;
+                }
+            }
+        }
         reportUsage(seid, *urr, count);
     }
     if (destination == Interface::Core) {
