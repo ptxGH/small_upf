@@ -38,5 +38,5 @@ private:
     std::map<Seid, Session> sessions;
 
     Result process(Seid seid, Session& session, const Pdr& pdr, Packet& packet);
-    void reportUsage(Seid seid, const Urr& urr, uint64_t count);
+    void reportUsage(Seid seid, Urr urr, uint64_t count);
 };

@@ -1,8 +1,8 @@
 #pragma once
 
 #include <cstdint>
-#include <vector>
 #include <optional>
+#include <vector>
 
 using Packet = std::vector<uint8_t>;
 using Seid = uint32_t;
@@ -40,7 +40,7 @@ struct Far {
     uint8_t tos = 0;
     std::optional<Tunnel> tunnel = std::nullopt;
     uint32_t barId = 0;
-    bool notify = false;  // NOCP
+    bool notify = false;
 };
 
 struct Bar {
