@@ -27,6 +27,35 @@ bool validIds(const std::vector<Rule>& rules) {
     return true;
 }
 
+const Pdr* findDlRule(const SessionParams& params, Ip address) {
+    for (const auto& pdr : params.pdrs) {
+        if (pdr.source == Interface::Core && pdr.ueIp == address) {
+            return &pdr;
+        }
+    }
+    return nullptr;
+}
+
+bool validLinks(const SessionParams& params, const Pdr& pdr) {
+    const Far* far = findRule(params.fars, pdr.farId);
+    const Urr* urr = findRule(params.urrs, pdr.urrId);
+    const Qer* qer = findRule(params.qers, pdr.qerId);
+
+    if (!far || (pdr.urrId && !urr) || (pdr.qerId && !qer)) {
+        return false;
+    }
+
+    bool needsQfi = far->tunnel.has_value();
+    if (urr && urr->quotaFarId) {
+        const Far* afterQuota = findRule(params.fars, urr->quotaFarId);
+        if (!afterQuota) {
+            return false;
+        }
+        needsQfi = needsQfi || afterQuota->tunnel.has_value();
+    }
+    return !needsQfi || (qer && qer->qfi <= 63);
+}
+
 bool validRules(const SessionParams& params) {
     if (params.pdrs.empty() || !validIds(params.pdrs) || !validIds(params.fars) ||
         !validIds(params.bars) || !validIds(params.qers) || !validIds(params.urrs)) {
@@ -46,22 +75,14 @@ bool validRules(const SessionParams& params) {
     std::set<Ip> dlAddresses;
     std::set<uint8_t> ulFlows;
     for (const auto& pdr : params.pdrs) {
+        if (!validLinks(params, pdr)) {
+            return false;
+        }
         if (pdr.source == Interface::Core) {
             if (!dlAddresses.insert(pdr.ueIp).second) {
                 return false;
             }
         } else if (pdr.qfi > 63 || !ulFlows.insert(pdr.qfi).second) {
-            return false;
-        }
-
-        const auto* far = findRule(params.fars, pdr.farId);
-        const auto* urr = findRule(params.urrs, pdr.urrId);
-        const auto* qer = findRule(params.qers, pdr.qerId);
-        if (!far || (pdr.urrId && !urr) || (pdr.qerId && !qer)) {
-            return false;
-        }
-        const auto* quotaFar = urr ? findRule(params.fars, urr->quotaFarId) : nullptr;
-        if ((far->tunnel || (quotaFar && quotaFar->tunnel)) && (!qer || qer->qfi > 63)) {
             return false;
         }
     }
@@ -77,17 +98,13 @@ std::optional<Seid> PacketHandler::createSession(SessionParams params) {
         if (session.params.localTeid == params.localTeid) {
             return std::nullopt;
         }
-        for (const auto& existing : session.params.pdrs) {
-            if (existing.source != Interface::Core) {
-                continue;
-            }
-            for (const auto& pdr : params.pdrs) {
-                if (pdr.source == Interface::Core && existing.ueIp == pdr.ueIp) {
-                    return std::nullopt;
-                }
+        for (const auto& pdr : params.pdrs) {
+            if (pdr.source == Interface::Core && findDlRule(session.params, pdr.ueIp)) {
+                return std::nullopt;
             }
         }
     }
+
     Seid seid = nextSeid++;
     sessions.emplace(seid, Session{std::move(params), {}, {}});
     return seid;
@@ -122,10 +139,9 @@ Result PacketHandler::handleDlPacket(Packet packet) {
     }
     Ip address = headers::destination(packet);
     for (auto& [seid, session] : sessions) {
-        for (const auto& pdr : session.params.pdrs) {
-            if (pdr.source == Interface::Core && pdr.ueIp == address) {
-                return process(seid, session, pdr, packet);
-            }
+        const Pdr* pdr = findDlRule(session.params, address);
+        if (pdr) {
+            return process(seid, session, *pdr, packet);
         }
     }
     return drop;
@@ -135,7 +151,6 @@ Result PacketHandler::process(Seid seid, Session& session, const Pdr& pdr, Packe
     const auto& params = session.params;
     const auto* urr = findRule(params.urrs, pdr.urrId);
     uint32_t farId = pdr.farId;
-    // Последний разрешённый пакет ещё проходит по исходному FAR.
     if (urr && urr->volumeQuota && session.counters[urr->id] >= urr->volumeQuota) {
         farId = urr->quotaFarId;
     }
@@ -164,14 +179,19 @@ Result PacketHandler::process(Seid seid, Session& session, const Pdr& pdr, Packe
             return drop;
         }
     }
-    auto dst = far->destination == Interface::Core ? Destination::Core : Destination::Access;
+    Interface destination = far->destination;
     if (urr) {
-        reportUsage(seid, *urr, ++session.counters[urr->id]);
+        auto& count = session.counters[urr->id];
+        ++count;
+        reportUsage(seid, *urr, count);
     }
-    return {dst, std::move(packet)};
+    if (destination == Interface::Core) {
+        return {Destination::Core, std::move(packet)};
+    }
+    return {Destination::Access, std::move(packet)};
 }
 
-void PacketHandler::reportUsage(Seid seid, const Urr& urr, uint64_t count) {
+void PacketHandler::reportUsage(Seid seid, Urr urr, uint64_t count) {
     if (urr.volth && count == urr.volumeThreshold) {
         smf.onUsageReport(seid, urr.id, Trigger::Volth, count);
     }

@@ -37,11 +37,18 @@ SessionParams exampleSession() {
     params.fars = {uplink, downlink, afterQuota};
     params.bars = {{1, 2}};
     params.qers = {{1, 9}};
-    params.urrs = {{1, 2, 3, 3, true, true}};
+
+    Urr usage{1};
+    usage.volumeThreshold = 2;
+    usage.volumeQuota = 3;
+    usage.quotaFarId = afterQuota.id;
+    usage.volth = true;
+    usage.volqu = true;
+    params.urrs = {usage};
     return params;
 }
 
-const char* name(Destination dst) {
+const char* destinationName(Destination dst) {
     switch (dst) {
         case Destination::Core: return "CORE";
         case Destination::Access: return "ACCESS";
@@ -69,15 +76,22 @@ int main(int argc, char** argv) {
             std::cerr << "Expected ul or dl, got " << direction << '\n';
             return 1;
         }
-        std::ifstream file(argv[i + 1], std::ios::binary);
+        const char* path = argv[i + 1];
+        std::ifstream file(path, std::ios::binary);
         if (!file) {
-            std::cerr << "Cannot open " << argv[i + 1] << '\n';
+            std::cerr << "Cannot open " << path << '\n';
             return 1;
         }
         Packet packet(std::istreambuf_iterator<char>(file), {});
-        std::cout << direction << " " << argv[i + 1] << '\n';
-        Result result = direction == "ul" ? handler.handleUlPacket(std::move(packet))
-                                          : handler.handleDlPacket(std::move(packet));
-        std::cout << "  " << name(result.first) << " bytes=" << result.second.size() << '\n';
+        std::cout << direction << " " << path << '\n';
+        Result result;
+        if (direction == "ul") {
+            result = handler.handleUlPacket(std::move(packet));
+        } else {
+            result = handler.handleDlPacket(std::move(packet));
+        }
+
+        const auto& [destination, output] = result;
+        std::cout << "  " << destinationName(destination) << " bytes=" << output.size() << '\n';
     }
 }
