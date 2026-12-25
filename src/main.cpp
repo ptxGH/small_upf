@@ -11,10 +11,10 @@ public:
         std::cout << "  onDlDataReport seid=" << seid << " pdr=" << pdrId << '\n';
     }
 
-    void onUsageReport(Seid seid, uint32_t urrId, Trigger trigger, uint64_t count) override {
+    void onUsageReport(Seid seid, uint32_t urrId, Trigger trigger, uint64_t bytes) override {
         const char* name = trigger == Trigger::Volth ? "VOLTH" : "VOLQU";
         std::cout << "  onUsageReport seid=" << seid << " urr=" << urrId
-                  << " " << name << " packets=" << count << '\n';
+                  << " " << name << " bytes=" << bytes << '\n';
     }
 };
 
@@ -39,8 +39,8 @@ SessionParams exampleSession() {
     params.qers = {{1, 9}};
 
     Urr usage{1};
-    usage.volumeThreshold = 2;
-    usage.volumeQuota = 3;
+    usage.volumeThreshold = 66;
+    usage.volumeQuota = 99;
     usage.quotaFarId = afterQuota.id;
     usage.volth = true;
     usage.volqu = true;

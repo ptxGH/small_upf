@@ -167,6 +167,7 @@ Result PacketHandler::process(Seid seid, Session& session, const Pdr& pdr, Packe
         return {Destination::Buffer, {}};
     }
 
+    const auto innerBytes = packet.size();
     headers::setTos(packet, far->tos);
     if (far->tunnel) {
         const auto* qer = findRule(params.qers, pdr.qerId);
@@ -176,16 +177,7 @@ Result PacketHandler::process(Seid seid, Session& session, const Pdr& pdr, Packe
     }
     Interface destination = far->destination;
     if (urr) {
-        auto& count = session.counters[urr->id];
-        ++count;
-        if (urr->volumeQuota != 0 && count == urr->volumeQuota) {
-            for (auto& rule : session.params.pdrs) {
-                if (rule.urrId == urr->id) {
-                    rule.farId = urr->quotaFarId;
-                }
-            }
-        }
-        reportUsage(seid, *urr, count);
+        recordUsage(seid, session, *urr, innerBytes);
     }
     if (destination == Interface::Core) {
         return {Destination::Core, std::move(packet)};
@@ -193,11 +185,24 @@ Result PacketHandler::process(Seid seid, Session& session, const Pdr& pdr, Packe
     return {Destination::Access, std::move(packet)};
 }
 
-void PacketHandler::reportUsage(Seid seid, Urr urr, uint64_t count) {
-    if (urr.volth && count == urr.volumeThreshold) {
-        smf.onUsageReport(seid, urr.id, Trigger::Volth, count);
+void PacketHandler::recordUsage(Seid seid, Session& session, Urr urr, uint64_t packetBytes) {
+    const auto previous = session.usageBytes[urr.id];
+    const auto bytes = previous + packetBytes;
+    session.usageBytes[urr.id] = bytes;
+
+    const bool quotaReached = previous < urr.volumeQuota && bytes >= urr.volumeQuota;
+    if (quotaReached) {
+        for (auto& pdr : session.params.pdrs) {
+            if (pdr.urrId == urr.id) {
+                pdr.farId = urr.quotaFarId;
+            }
+        }
     }
-    if (urr.volqu && count == urr.volumeQuota) {
-        smf.onUsageReport(seid, urr.id, Trigger::Volqu, count);
+
+    if (urr.volth && previous < urr.volumeThreshold && bytes >= urr.volumeThreshold) {
+        smf.onUsageReport(seid, urr.id, Trigger::Volth, bytes);
+    }
+    if (urr.volqu && quotaReached) {
+        smf.onUsageReport(seid, urr.id, Trigger::Volqu, bytes);
     }
 }

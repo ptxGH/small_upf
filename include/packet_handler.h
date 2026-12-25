@@ -12,7 +12,7 @@ public:
     virtual ~ISmf() = default;
     virtual void onDlDataReport(Seid seid, uint32_t pdrId) = 0;
     virtual void onUsageReport(Seid seid, uint32_t urrId, Trigger trigger,
-                               uint64_t packets) = 0;
+                               uint64_t bytes) = 0;
 };
 
 using Result = std::pair<Destination, Packet>;
@@ -30,7 +30,7 @@ private:
     struct Session {
         SessionParams params;
         std::map<uint32_t, std::vector<Packet>> buffers;
-        std::map<uint32_t, uint64_t> counters;
+        std::map<uint32_t, uint64_t> usageBytes;
     };
 
     ISmf& smf;
@@ -38,5 +38,5 @@ private:
     std::map<Seid, Session> sessions;
 
     Result process(Seid seid, Session& session, const Pdr& pdr, Packet& packet);
-    void reportUsage(Seid seid, Urr urr, uint64_t count);
+    void recordUsage(Seid seid, Session& session, Urr urr, uint64_t packetBytes);
 };

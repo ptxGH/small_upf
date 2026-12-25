@@ -27,13 +27,13 @@ struct TestSmf : ISmf {
         ++notifications;
     }
 
-    void onUsageReport(Seid seid, uint32_t urrId, Trigger trigger, uint64_t count) override {
+    void onUsageReport(Seid seid, uint32_t urrId, Trigger trigger, uint64_t bytes) override {
         check(seid == 1 && urrId == 7, "Usage report IDs");
         ++reports;
         if (reports == 1) {
-            check(trigger == Trigger::Volth && count == 1, "VOLTH");
+            check(trigger == Trigger::Volth && bytes == 33, "VOLTH: inner UL bytes");
         } else {
-            check(trigger == Trigger::Volqu && count == 2, "VOLQU");
+            check(trigger == Trigger::Volqu && bytes == 66, "VOLQU: inner UL and DL bytes");
         }
     }
 };
@@ -105,20 +105,23 @@ void testDropAndBuffer(const Packet& ul, const Packet& dl) {
     check(result == Destination::Buffer && output.empty(), "Buffer packet");
     check(smf.notifications == 1, "NOCP");
     check(handler.handleDlPacket(dl).first == Destination::Drop, "Buffer full");
-    check(smf.reports == 0, "Only forwarded packets count");
+    check(smf.reports == 0, "No usage for dropped or buffered traffic");
 }
 
-void testQuota(const Packet& ul, uint32_t quotaFarId) {
+void testQuota(const Packet& ul, const Packet& dl, uint32_t quotaFarId) {
     TestSmf smf;
     PacketHandler handler(smf);
     auto params = session();
     params.pdrs[0].urrId = 7;
-    params.urrs = {{7, 1, 2, quotaFarId, true, true}};
+    params.pdrs[1].urrId = 7;
+    params.urrs = {{7, 33, 60, quotaFarId, true, true}};
     params.fars.push_back({3, Action::Forward, Interface::Core, 0x40});
     check(handler.createSession(params).has_value(), "Create quota session");
 
     check(handler.handleUlPacket(ul).first == Destination::Core, "First packet");
-    check(handler.handleUlPacket(ul).first == Destination::Core, "Last packet within quota");
+    check(smf.reports == 1, "Threshold reached");
+    check(handler.handleDlPacket(dl).first == Destination::Access, "Packet crossing quota");
+    check(smf.reports == 2, "Quota reached");
     auto [dst, packet] = handler.handleUlPacket(ul);
     if (quotaFarId == 0) {
         check(dst == Destination::Drop && packet.empty(), "Drop after quota");
@@ -133,6 +136,6 @@ int main() {
     auto dl = readPacket("examples/dl.bin");
     testForwarding(ul, dl);
     testDropAndBuffer(ul, dl);
-    testQuota(ul, 0);
-    testQuota(ul, 3);
+    testQuota(ul, dl, 0);
+    testQuota(ul, dl, 3);
 }
